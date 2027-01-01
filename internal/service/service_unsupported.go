@@ -10,7 +10,8 @@ func Uninstall() error     { return ErrUnsupported }
 func Start() error         { return ErrUnsupported }
 func Stop() error          { return ErrUnsupported }
 
-func Query() (Status, error) { return Status{}, ErrUnsupported }
+func Query() (Status, error)               { return Status{}, ErrUnsupported }
+func InstalledExecutable() (string, error) { return "", ErrUnsupported }
 
 // DefaultStateDir is where the identity lives on this platform.
 func DefaultStateDir() string { return "/var/lib/" + Name }

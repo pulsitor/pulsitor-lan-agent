@@ -72,6 +72,42 @@ install time; where no account could be created it falls back to root and the un
 so. macOS and Windows run it as the system account, which is what a daemon on those
 platforms is.
 
+## Updating
+
+Run the installed agent on each machine. No enrollment token is needed.
+
+On Linux and macOS:
+
+```sh
+sudo /usr/local/bin/pulsitor-lan-agent update
+```
+
+On Windows, open PowerShell as Administrator:
+
+```powershell
+& "$env:ProgramFiles\Pulsitor\LAN Agent\pulsitor-lan-agent.exe" update
+```
+
+If you installed to a custom path, run that copy. The command checks the latest
+stable GitHub release (`vX.Y.Z`) and exits without interrupting the service if
+the installed version is current or newer. A `dev` build switches to the latest
+stable release.
+
+The agent downloads the matching binary and `SHA256SUMS` from the same release.
+It verifies the checksum and runs the new binary's `version` command before
+stopping a running service. It replaces the executable in place, preserving
+the service arguments and identity. If the new service fails its startup check,
+the updater restores the previous executable and tries to start it again.
+An intentionally stopped service stays stopped. Restart any standalone processes
+yourself. On Windows, a locked backup may remain until the next reboot.
+
+**First upgrade from v1.0.2 or earlier.** These builds predate `update`. Once
+a release containing the command is published, download its binary for your OS
+and architecture and verify it against that release's `SHA256SUMS`. Stop the
+service with `service stop`, replace the executable at its installed path
+(mode `0755` on Unix), then run `service start`. Check `version` and
+`service status` using the installed binary. Future upgrades need only `update`.
+
 ## Running it
 
 ```
@@ -206,7 +242,7 @@ Releases are cut by GitHub Actions, not by hand. Pushing a `v*` tag runs `make d
 which itself depends on `make check`, so nothing is published that did not pass the tests
 and the whole-matrix vet — checks that the built binary reports the tag it was built for,
 and uploads every artefact to the release. Publishing also waits for native Windows
-identity ACL tests; the same tests run in CI. `.github/workflows/ci.yml` runs the same
+identity ACL and update tests. `.github/workflows/ci.yml` runs the same
 checks plus `gofmt` on every push and pull request.
 
 The install scripts fetch `releases/latest/download/<asset>`, which GitHub serves as a

@@ -55,6 +55,19 @@ type Status struct {
 	Detail string
 }
 
+// Stopped distinguishes a stopped service from one in the middle of a
+// transition. Running alone is false for both.
+func (s Status) Stopped() bool {
+	if !s.Installed || s.Running {
+		return false
+	}
+	switch s.Detail {
+	case "inactive", "failed", "not loaded", "STOPPED":
+		return true
+	}
+	return false
+}
+
 // String renders a status for the operator.
 func (s Status) String() string {
 	switch {

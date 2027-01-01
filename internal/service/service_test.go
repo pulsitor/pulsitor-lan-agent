@@ -64,6 +64,19 @@ func TestStatusReads(t *testing.T) {
 	}
 }
 
+func TestServiceStopped(t *testing.T) {
+	for _, detail := range []string{"inactive", "failed", "not loaded", "STOPPED"} {
+		if !(Status{Installed: true, Detail: detail}).Stopped() {
+			t.Errorf("expected %q to be stopped", detail)
+		}
+	}
+	for _, detail := range []string{"activating", "deactivating", "loaded", "START_PENDING", "STOP_PENDING", ""} {
+		if (Status{Installed: true, Detail: detail}).Stopped() {
+			t.Errorf("assumed service was stopped for %q", detail)
+		}
+	}
+}
+
 // A service pointed at the binary the operator happened to run it from stops working
 // the day they tidy their downloads.
 func TestInstallBinaryCopiesAndIsRepeatable(t *testing.T) {

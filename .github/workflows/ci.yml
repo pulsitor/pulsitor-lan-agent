@@ -46,3 +46,5 @@ jobs:
       # DACL via PowerShell after creation, replacement and migration of old state.
       - name: Verify Windows identity protection
         run: go test ./internal/config -run TestWindows -v -count=1
+      - name: Verify updates and rollback with a running Windows executable
+        run: go test ./internal/update -v -count=1

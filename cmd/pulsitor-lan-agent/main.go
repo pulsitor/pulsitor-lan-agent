@@ -26,6 +26,7 @@ import (
 	"github.com/pulsitor/pulsitor-lan-agent/internal/logging"
 	"github.com/pulsitor/pulsitor-lan-agent/internal/report"
 	"github.com/pulsitor/pulsitor-lan-agent/internal/service"
+	"github.com/pulsitor/pulsitor-lan-agent/internal/update"
 )
 
 // version is stamped at build time with -ldflags "-X main.version=...".
@@ -44,6 +45,8 @@ func main1(arguments []string) error {
 		switch arguments[0] {
 		case "service":
 			return serviceCommand(arguments[1:])
+		case "update":
+			return updateCommand(arguments[1:])
 		case "version":
 			fmt.Println(version)
 
@@ -52,6 +55,21 @@ func main1(arguments []string) error {
 	}
 
 	return runCommand(arguments)
+}
+
+func updateCommand(arguments []string) error {
+	if len(arguments) != 0 {
+		if len(arguments) == 1 && (arguments[0] == "--help" || arguments[0] == "-h") {
+			fmt.Println("Usage: pulsitor-lan-agent update")
+			fmt.Println("Install the latest stable release and restart the service if running.")
+			return nil
+		}
+		return fmt.Errorf("usage: pulsitor-lan-agent update (no arguments)")
+	}
+
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	return update.Run(ctx, version, os.Stdout)
 }
 
 // options is everything both the foreground run and the service installation need.
@@ -427,6 +445,7 @@ Usage:
   pulsitor-lan-agent service install [flags] enroll, install and start the service
   pulsitor-lan-agent service uninstall [--purge]
   pulsitor-lan-agent service start|stop|status
+  pulsitor-lan-agent update                  install the latest stable release
   pulsitor-lan-agent version
 
 Reports to %s unless --server says otherwise.
