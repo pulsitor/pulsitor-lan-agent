@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/pulsitor/pulsitor-lan-agent/internal/config"
+	"github.com/pulsitor/pulsitor-lan-agent/internal/measurement"
 )
 
 // Device is one host discovery saw.
@@ -40,7 +41,7 @@ type Interface struct {
 // the address it answered at. Nothing here is a verdict — how many misses amount to an
 // outage, and whether a new address is worth an incident, are the server's to decide.
 type Observation struct {
-	ID       int64  `json:"id"`
+	ID       string `json:"id"`
 	Online   bool   `json:"online"`
 	IP       string `json:"ip,omitempty"`
 	Hostname string `json:"hostname,omitempty"`
@@ -69,7 +70,9 @@ type Report struct {
 	// declare a whole subnet dead because one sweep came back short.
 	Scanned *[]string `json:"scanned,omitempty"`
 
-	Observations []Observation `json:"observations,omitempty"`
+	Observations []Observation        `json:"observations,omitempty"`
+	Capabilities []string             `json:"capabilities,omitempty"`
+	CheckResults []measurement.Result `json:"check_results,omitempty"`
 }
 
 // DefaultServer is the Pulsitor installation a released binary reports to.
@@ -143,6 +146,7 @@ func (c *Client) ReportContext(ctx context.Context, identity *config.Identity, r
 		return nil, fmt.Errorf("missing agent identity")
 	}
 	report.Contract = 1
+	report.Capabilities = []string{measurement.Capability}
 	report.Version = c.Version
 
 	body, err := json.Marshal(report)

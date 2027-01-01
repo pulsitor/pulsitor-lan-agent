@@ -12,6 +12,8 @@ import (
 	"github.com/pulsitor/pulsitor-lan-agent/internal/config"
 )
 
+const deviceID = "0194da2d-4400-7626-947b-690b2f3c4db0"
+
 // identity stands in for an enrolled agent.
 var identity = config.Identity{Code: "test-agent", Secret: "s3cret"}
 
@@ -50,7 +52,7 @@ func TestReportSignsWhatItSends(t *testing.T) {
 		_, _ = r.Body.Read(buffer)
 		gotBody = buffer
 
-		_, _ = w.Write([]byte(`{"config":{"discovery_interval_seconds":300,"subnets":["192.168.1.0/24"],"targets":[{"id":41,"ip":"192.168.1.10","interval_seconds":15}]}}`))
+		_, _ = w.Write([]byte(`{"config":{"discovery_interval_seconds":300,"subnets":["192.168.1.0/24"],"targets":[{"id":"0194da2d-4400-7626-947b-690b2f3c4db0","ip":"192.168.1.10","interval_seconds":15}]}}`))
 	}))
 	defer server.Close()
 
@@ -64,6 +66,26 @@ func TestReportSignsWhatItSends(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("report: %v", err)
+	}
+
+	if len(runtime.Targets) != 1 || runtime.Targets[0].ID != deviceID || runtime.Targets[0].IntervalSeconds != 15 {
+		t.Fatalf("targets were not read back: %+v", runtime.Targets)
+	}
+
+	_, err = client.Report(&identity, Report{
+		ObservedAt:   "2026-08-30T10:00:15Z",
+		Observations: []Observation{{ID: runtime.Targets[0].ID, Online: true, IP: runtime.Targets[0].IP}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := decode(t, gotBody)
+	var observations []map[string]json.RawMessage
+	if err := json.Unmarshal(sent["observations"], &observations); err != nil {
+		t.Fatal(err)
+	}
+	if string(sent["contract"]) != "1" || len(observations) != 1 || string(observations[0]["id"]) != `"`+deviceID+`"` {
+		t.Fatalf("expected the device UUID in the v1 report: %s", gotBody)
 	}
 
 	for _, header := range []string{"X-Pulsitor-Agent", "X-Pulsitor-Timestamp", "X-Pulsitor-Nonce", "X-Pulsitor-Signature"} {
@@ -87,9 +109,16 @@ func TestReportSignsWhatItSends(t *testing.T) {
 	if runtime.DiscoveryIntervalSeconds != 300 || len(runtime.Subnets) != 1 {
 		t.Fatalf("configuration was not read back: %+v", runtime)
 	}
+}
 
-	if len(runtime.Targets) != 1 || runtime.Targets[0].ID != 41 || runtime.Targets[0].IntervalSeconds != 15 {
-		t.Fatalf("targets were not read back: %+v", runtime.Targets)
+func TestReportRejectsNumericTargetID(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"config":{"targets":[{"id":41,"ip":"192.168.1.10","interval_seconds":15}]}}`))
+	}))
+	defer server.Close()
+
+	if _, err := New(server.URL, "test").Report(&identity, Report{}); err == nil {
+		t.Fatal("accepted a numeric target ID")
 	}
 }
 
@@ -151,7 +180,7 @@ func TestDiscoveryPresenceIsDistinguishable(t *testing.T) {
 
 	if _, err := client.Report(&identity, Report{
 		ObservedAt:   "x",
-		Observations: []Observation{{ID: 7, Online: true, IP: "192.168.1.10"}},
+		Observations: []Observation{{ID: deviceID, Online: true, IP: "192.168.1.10"}},
 	}); err != nil {
 		t.Fatalf("probe-only report: %v", err)
 	}

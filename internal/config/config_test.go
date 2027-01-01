@@ -8,6 +8,51 @@ import (
 	"testing"
 )
 
+func TestRuntimeRequiresUniqueDeviceUUIDs(t *testing.T) {
+	const uuid = "0194da2d-4400-7626-947b-690b2f3c4db0"
+	target := Target{ID: uuid, IP: "192.168.1.10", IntervalSeconds: 15}
+	config := Runtime{Targets: []Target{target}}
+	if err := config.Validate(); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, id := range []string{"", "41", strings.ToUpper(uuid), strings.ReplaceAll(uuid, "-", ""), uuid[:35] + "z", uuid} {
+		config.Targets = []Target{target, {ID: id, IP: "192.168.1.20", IntervalSeconds: 60}}
+		if err := config.Validate(); err == nil {
+			t.Errorf("accepted invalid or duplicate ID %q", id)
+		}
+	}
+}
+
+func TestLoadKeepsIdentityAndReplacesNumericTargetCache(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "identity.json")
+	legacy := `{"server":"https://example.test","identity":{"agent_code":"test","agent_secret":"secret"},"runtime":{"targets":[{"id":41,"ip":"192.168.1.10","interval_seconds":15}]}}`
+	if err := os.WriteFile(path, []byte(legacy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	state, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Runtime != nil || state.Server != "https://example.test" || state.Identity.Code != "test" || state.Identity.Secret != "secret" {
+		t.Fatal("expected to discard only the old schedule")
+	}
+
+	state.Runtime = &Runtime{Targets: []Target{
+		{ID: "0194da2d-4400-7626-947b-690b2f3c4db0", IP: "192.168.1.10", IntervalSeconds: 15},
+	}}
+	if err := Save(path, state); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !loaded.Runtime.Equal(state.Runtime) || *loaded.Identity != *state.Identity || loaded.Server != state.Server {
+		t.Fatal("the UUID schedule or agent identity changed on restart")
+	}
+}
+
 func TestSaveReplacesIdentityWithoutPartialReads(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "identity.json")
 	state := &State{Identity: &Identity{Code: "test", Secret: "permanent-secret"}}

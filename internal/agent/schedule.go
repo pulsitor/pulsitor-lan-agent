@@ -14,7 +14,7 @@ import (
 const (
 	minTargetInterval    = 5 * time.Second
 	minDiscoveryInterval = 30 * time.Second
-	minCheckInInterval   = 15 * time.Second
+	minCheckInInterval   = 5 * time.Second
 )
 
 // Schedule tracks when each piece of work is next due.
@@ -33,12 +33,12 @@ type Schedule struct {
 	discoveryDueAt  time.Time
 	lastDiscoveryAt time.Time
 	checkInDueAt    time.Time
-	targetDueAt     map[int64]time.Time
+	targetDueAt     map[string]time.Time
 
 	// answering remembers whether each target's last probe succeeded. A device only
 	// moves once, so an extra sweep is worth asking for when one has *just* gone
 	// quiet — not every minute for a device that has been gone for a week.
-	answering map[int64]bool
+	answering map[string]bool
 }
 
 // New builds a schedule in which everything is due at once: a freshly started agent
@@ -49,8 +49,8 @@ func New(runtime *config.Runtime, now time.Time, phase time.Duration) *Schedule 
 		phase:          phase,
 		discoveryDueAt: now,
 		checkInDueAt:   now,
-		targetDueAt:    map[int64]time.Time{},
-		answering:      map[int64]bool{},
+		targetDueAt:    map[string]time.Time{},
+		answering:      map[string]bool{},
 	}
 
 	schedule.Apply(runtime, now)
@@ -73,7 +73,7 @@ func (s *Schedule) Apply(runtime *config.Runtime, now time.Time) {
 	if previous != nil && !slices.Equal(previous.Subnets, runtime.Subnets) {
 		s.discoveryDueAt = now
 	}
-	oldTargets := map[int64]config.Target{}
+	oldTargets := map[string]config.Target{}
 	if previous != nil {
 		for _, target := range previous.Targets {
 			oldTargets[target.ID] = target
@@ -82,13 +82,13 @@ func (s *Schedule) Apply(runtime *config.Runtime, now time.Time) {
 	s.runtime = runtime
 
 	if s.targetDueAt == nil {
-		s.targetDueAt = map[int64]time.Time{}
+		s.targetDueAt = map[string]time.Time{}
 	}
 	if s.answering == nil {
-		s.answering = map[int64]bool{}
+		s.answering = map[string]bool{}
 	}
 
-	live := make(map[int64]struct{}, len(runtime.Targets))
+	live := make(map[string]struct{}, len(runtime.Targets))
 
 	for _, target := range runtime.Targets {
 		live[target.ID] = struct{}{}
@@ -109,14 +109,14 @@ func (s *Schedule) Apply(runtime *config.Runtime, now time.Time) {
 // WasAnswering reports whether this target's previous probe succeeded. A target never
 // probed before counts as answering, so its first failure is still treated as a device
 // that may have moved rather than one that was never there.
-func (s *Schedule) WasAnswering(id int64) bool {
+func (s *Schedule) WasAnswering(id string) bool {
 	answering, known := s.answering[id]
 
 	return !known || answering
 }
 
 // RecordAnswer notes how a target's probe went.
-func (s *Schedule) RecordAnswer(id int64, answered bool) {
+func (s *Schedule) RecordAnswer(id string, answered bool) {
 	s.answering[id] = answered
 }
 
@@ -181,7 +181,7 @@ func (s *Schedule) Due(now time.Time) (bool, []config.Target) {
 }
 
 // TargetDueAt is when one target is next expected to be probed.
-func (s *Schedule) TargetDueAt(id int64) time.Time {
+func (s *Schedule) TargetDueAt(id string) time.Time {
 	return s.targetDueAt[id]
 }
 

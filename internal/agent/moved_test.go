@@ -27,7 +27,7 @@ func TestMovedAddressRequiresFreshMAC(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			probes, reads := 0, 0
-			target := config.Target{ID: 1, IP: "192.168.1.10", MAC: wanted, IntervalSeconds: 15}
+			target := config.Target{ID: firstID, IP: "192.168.1.10", MAC: wanted, IntervalSeconds: 15}
 			candidate := net.ParseIP("192.168.1.20")
 			r := &Runner{Logger: log.New(io.Discard, "", 0), Network: Network{
 				Probe: func(hosts []net.IP, _ time.Duration) ([]net.IP, error) {

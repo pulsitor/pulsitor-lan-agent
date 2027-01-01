@@ -10,6 +10,7 @@ import (
 
 	"github.com/pulsitor/pulsitor-lan-agent/internal/config"
 	"github.com/pulsitor/pulsitor-lan-agent/internal/discover"
+	"github.com/pulsitor/pulsitor-lan-agent/internal/measurement"
 	"github.com/pulsitor/pulsitor-lan-agent/internal/report"
 )
 
@@ -122,7 +123,7 @@ type Runner struct {
 
 	// reported is the last answer sent for each target, which is how a round with
 	// nothing new in it is told from one worth logging.
-	reported map[int64]bool
+	reported map[string]bool
 
 	// offLAN remembers whether targets were outside every attached network last round,
 	// so a standing condition is reported when it changes rather than on every probe.
@@ -158,6 +159,7 @@ func (r *Runner) Run(ctx context.Context, state *config.State, once bool) error 
 	schedule := New(state.Runtime, r.Clock.Now(), r.Phase(state.Identity.Code))
 	failures := 0
 	persisted := state.Runtime
+	var measurements []measurement.Result
 
 	for {
 		if err := ctx.Err(); err != nil {
@@ -175,7 +177,7 @@ func (r *Runner) Run(ctx context.Context, state *config.State, once bool) error 
 		// A round with nothing to show for it is still worth sending: the agent's
 		// schedule arrives in the response to its own report, so staying quiet means
 		// never hearing that anything changed — and looking dead while it waits.
-		if !discoveryDue && len(targets) == 0 && !schedule.CheckInDue(now) {
+		if !discoveryDue && len(targets) == 0 && len(state.Runtime.Checks) == 0 && !schedule.CheckInDue(now) {
 			if once {
 				return nil
 			}
@@ -185,7 +187,12 @@ func (r *Runner) Run(ctx context.Context, state *config.State, once bool) error 
 			continue
 		}
 
+		// Run measurements concurrently with discovery, so a subnet sweep does not delay their start.
+		measured := make(chan []measurement.Result, 1)
+		go func() { measured <- measurement.Batch(ctx, state.Runtime.Checks, measurements) }()
 		round := r.round(ctx, schedule, discoveryDue, targets, now)
+		measurements = <-measured
+		round.CheckResults = measurements
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -241,6 +248,17 @@ func (r *Runner) Run(ctx context.Context, state *config.State, once bool) error 
 			len(round.Observations), len(updated.Targets), discoveryState(round))
 
 		state.Runtime = updated
+		// Retain only results still requested (e.g. after a response was lost).
+		kept := measurements[:0]
+		for _, result := range measurements {
+			for _, task := range updated.Checks {
+				if task.RunID == result.RunID {
+					kept = append(kept, result)
+					break
+				}
+			}
+		}
+		measurements = kept
 		if !updated.Equal(persisted) {
 
 			if err := config.Save(r.StatePath, state); err != nil {
@@ -307,7 +325,7 @@ func (r *Runner) round(ctx context.Context, schedule *Schedule, discoveryDue boo
 
 	for _, target := range targets {
 		if skipped := schedule.CompletedTarget(target, now); skipped > 0 {
-			r.logf("target %d is behind its %ds interval; skipped %d slot(s)",
+			r.logf("target %s is behind its %ds interval; skipped %d slot(s)",
 				target.ID, target.IntervalSeconds, skipped)
 		}
 	}
@@ -328,18 +346,18 @@ func (r *Runner) round(ctx context.Context, schedule *Schedule, discoveryDue boo
 // probeTargets pings every due target, following a device that moved where it can.
 //
 // Returns one observation per target, and the targets that answered nowhere at all.
-func (r *Runner) probeTargets(targets []config.Target) (map[int64]*report.Observation, []config.Target) {
+func (r *Runner) probeTargets(targets []config.Target) (map[string]*report.Observation, []config.Target) {
 	return r.probeTargetsContext(context.Background(), targets)
 }
 
-func (r *Runner) probeTargetsContext(ctx context.Context, targets []config.Target) (map[int64]*report.Observation, []config.Target) {
+func (r *Runner) probeTargetsContext(ctx context.Context, targets []config.Target) (map[string]*report.Observation, []config.Target) {
 	probe := func(hosts []net.IP, timeout time.Duration) ([]net.IP, error) {
 		if r.Network.ProbeContext != nil {
 			return r.Network.ProbeContext(ctx, hosts, timeout)
 		}
 		return r.Network.Probe(hosts, timeout)
 	}
-	observations := make(map[int64]*report.Observation, len(targets))
+	observations := make(map[string]*report.Observation, len(targets))
 
 	if len(targets) == 0 {
 		return observations, nil
@@ -421,7 +439,7 @@ func (r *Runner) probeTargetsContext(ctx context.Context, targets []config.Targe
 	// kernel whether it already knows those devices at a different address — something
 	// else on the segment may well have talked to them since.
 	candidates := make([]net.IP, 0, len(moved))
-	elsewhere := make(map[int64]net.IP, len(moved))
+	elsewhere := make(map[string]net.IP, len(moved))
 
 	for _, target := range moved {
 		if target.MAC == "" {
@@ -496,7 +514,7 @@ func (r *Runner) isTheSameDevice(target config.Target, table neighbours) bool {
 		return true
 	}
 
-	r.logf("target %d: %s answered, but it is held by %s and not %s", target.ID, target.IP, mac, target.MAC)
+	r.logf("target %s: %s answered, but it is held by %s and not %s", target.ID, target.IP, mac, target.MAC)
 
 	return false
 }
@@ -505,7 +523,7 @@ func (r *Runner) isTheSameDevice(target config.Target, table neighbours) bool {
 //
 // Without this the move would be reported as an outage first and a move only later,
 // which means an incident the owner should never have been sent.
-func (r *Runner) rescue(observations map[int64]*report.Observation, unresolved []config.Target, result discover.Result) {
+func (r *Runner) rescue(observations map[string]*report.Observation, unresolved []config.Target, result discover.Result) {
 	if len(unresolved) == 0 {
 		return
 	}
@@ -532,7 +550,7 @@ func (r *Runner) rescue(observations map[int64]*report.Observation, unresolved [
 		observation.IP = device.IP
 		observation.Hostname = device.Hostname
 
-		r.logf("target %d answered at %s instead of %s", target.ID, device.IP, target.IP)
+		r.logf("target %s answered at %s instead of %s", target.ID, device.IP, target.IP)
 	}
 }
 
@@ -635,7 +653,7 @@ func (r *Runner) forget(targets []config.Target) {
 		return
 	}
 
-	live := make(map[int64]struct{}, len(targets))
+	live := make(map[string]struct{}, len(targets))
 	for _, target := range targets {
 		live[target.ID] = struct{}{}
 	}
@@ -658,7 +676,7 @@ func (r *Runner) forget(targets []config.Target) {
 // --verbose is there for whoever wants the rounds in between.
 func (r *Runner) noteAnswers(observations []report.Observation) bool {
 	if r.reported == nil {
-		r.reported = map[int64]bool{}
+		r.reported = map[string]bool{}
 	}
 
 	news := false
@@ -677,7 +695,7 @@ func (r *Runner) noteAnswers(observations []report.Observation) bool {
 
 // ordered turns the observation map back into the target order, so a report reads the
 // same way twice.
-func ordered(observations map[int64]*report.Observation, targets []config.Target) []report.Observation {
+func ordered(observations map[string]*report.Observation, targets []config.Target) []report.Observation {
 	if len(observations) == 0 {
 		return nil
 	}

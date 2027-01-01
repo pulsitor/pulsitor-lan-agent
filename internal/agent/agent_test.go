@@ -18,6 +18,12 @@ import (
 	"github.com/pulsitor/pulsitor-lan-agent/internal/report"
 )
 
+const (
+	firstID  = "0194da2d-4400-7626-947b-690b2f3c4db0"
+	secondID = "0194da2d-4400-7626-947b-690b2f3c4db1"
+	thirdID  = "0194da2d-4400-7626-947b-690b2f3c4db2"
+)
+
 // origin is the instant every simulated run starts from.
 var origin = time.Date(2026, 8, 31, 10, 0, 0, 0, time.UTC)
 
@@ -182,7 +188,7 @@ func cloneRuntime(runtime config.Runtime) *config.Runtime {
 }
 
 // observationsFor collects one target's observations, in the order they were sent.
-func observationsFor(reports []report.Report, id int64) []report.Observation {
+func observationsFor(reports []report.Report, id string) []report.Observation {
 	found := []report.Observation{}
 
 	for _, sent := range reports {
@@ -197,7 +203,7 @@ func observationsFor(reports []report.Report, id int64) []report.Observation {
 }
 
 // timesFor collects when a target was observed.
-func timesFor(t *testing.T, reports []report.Report, id int64) []time.Time {
+func timesFor(t *testing.T, reports []report.Report, id string) []time.Time {
 	t.Helper()
 
 	found := []time.Time{}
@@ -230,8 +236,8 @@ func TestEachTargetKeepsItsOwnInterval(t *testing.T) {
 			CheckInIntervalSeconds:   60,
 			Subnets:                  []string{"192.168.1.0/24"},
 			Targets: []config.Target{
-				{ID: 1, IP: "192.168.1.10", IntervalSeconds: 15},
-				{ID: 2, IP: "192.168.1.20", IntervalSeconds: 60},
+				{ID: firstID, IP: "192.168.1.10", IntervalSeconds: 15},
+				{ID: secondID, IP: "192.168.1.20", IntervalSeconds: 60},
 			},
 		},
 		answers: map[string]bool{"192.168.1.10": true, "192.168.1.20": true},
@@ -239,11 +245,11 @@ func TestEachTargetKeepsItsOwnInterval(t *testing.T) {
 
 	reports := h.run(t, time.Minute)
 
-	if got := len(observationsFor(reports, 1)); got != 4 {
+	if got := len(observationsFor(reports, firstID)); got != 4 {
 		t.Errorf("a fifteen second target should be probed 4 times a minute, got %d", got)
 	}
 
-	if got := len(observationsFor(reports, 2)); got != 1 {
+	if got := len(observationsFor(reports, secondID)); got != 1 {
 		t.Errorf("a sixty second target should be probed once a minute, got %d", got)
 	}
 }
@@ -255,7 +261,7 @@ func TestDiscoveryDoesNotFollowTheProbeInterval(t *testing.T) {
 			DiscoveryIntervalSeconds: 300,
 			CheckInIntervalSeconds:   60,
 			Subnets:                  []string{"192.168.1.0/24"},
-			Targets:                  []config.Target{{ID: 1, IP: "192.168.1.10", IntervalSeconds: 15}},
+			Targets:                  []config.Target{{ID: firstID, IP: "192.168.1.10", IntervalSeconds: 15}},
 		},
 		answers: map[string]bool{"192.168.1.10": true},
 	}
@@ -287,13 +293,13 @@ func TestIntervalDoesNotDriftWhenWorkIsSlow(t *testing.T) {
 		runtime: config.Runtime{
 			DiscoveryIntervalSeconds: 300,
 			CheckInIntervalSeconds:   60,
-			Targets:                  []config.Target{{ID: 1, IP: "192.168.1.10", IntervalSeconds: 15}},
+			Targets:                  []config.Target{{ID: firstID, IP: "192.168.1.10", IntervalSeconds: 15}},
 		},
 		answers:   map[string]bool{"192.168.1.10": true},
 		probeCost: 4 * time.Second,
 	}
 
-	observed := timesFor(t, h.run(t, time.Minute), 1)
+	observed := timesFor(t, h.run(t, time.Minute), firstID)
 
 	if len(observed) < 3 {
 		t.Fatalf("expected several observations, got %d", len(observed))
@@ -315,14 +321,14 @@ func TestAMovedDeviceIsFollowedThroughTheNeighbourTable(t *testing.T) {
 			DiscoveryIntervalSeconds: 300,
 			CheckInIntervalSeconds:   60,
 			Targets: []config.Target{
-				{ID: 1, IP: "192.168.1.10", MAC: "aa:bb:cc:dd:ee:ff", IntervalSeconds: 60},
+				{ID: firstID, IP: "192.168.1.10", MAC: "aa:bb:cc:dd:ee:ff", IntervalSeconds: 60},
 			},
 		},
 		answers:    map[string]bool{"192.168.1.99": true},
 		neighbours: map[string]string{"192.168.1.99": "aa:bb:cc:dd:ee:ff"},
 	}
 
-	got := observationsFor(h.run(t, 30*time.Second), 1)
+	got := observationsFor(h.run(t, 30*time.Second), firstID)
 
 	if len(got) != 1 {
 		t.Fatalf("expected one observation, got %d", len(got))
@@ -347,7 +353,7 @@ func TestAnUnaccountedTargetTriggersASweepThatRescuesIt(t *testing.T) {
 			CheckInIntervalSeconds:      60,
 			Subnets:                     []string{"192.168.1.0/24"},
 			Targets: []config.Target{
-				{ID: 1, IP: "192.168.1.10", MAC: "aa:bb:cc:dd:ee:ff", IntervalSeconds: 60},
+				{ID: firstID, IP: "192.168.1.10", MAC: "aa:bb:cc:dd:ee:ff", IntervalSeconds: 60},
 			},
 		},
 		answers:    map[string]bool{},
@@ -360,7 +366,7 @@ func TestAnUnaccountedTargetTriggersASweepThatRescuesIt(t *testing.T) {
 		},
 	}
 
-	got := observationsFor(h.run(t, 90*time.Second), 1)
+	got := observationsFor(h.run(t, 90*time.Second), firstID)
 
 	if len(got) < 2 {
 		t.Fatalf("expected the scheduled and the second round, got %d observations", len(got))
@@ -393,7 +399,7 @@ func TestALongGoneTargetStopsAskingForSweeps(t *testing.T) {
 			CheckInIntervalSeconds:      60,
 			Subnets:                     []string{"192.168.1.0/24"},
 			Targets: []config.Target{
-				{ID: 1, IP: "192.168.1.10", MAC: "aa:bb:cc:dd:ee:ff", IntervalSeconds: 60},
+				{ID: firstID, IP: "192.168.1.10", MAC: "aa:bb:cc:dd:ee:ff", IntervalSeconds: 60},
 			},
 		},
 		answers:    map[string]bool{},
@@ -470,7 +476,7 @@ func TestACoveredNetworkWithNothingInItStillReportsItself(t *testing.T) {
 // An unavailable probe must report neither stale presence nor fabricated absence.
 func TestAnAgentThatCannotProbeOmitsObservations(t *testing.T) {
 	h := &harness{runtime: config.Runtime{DiscoveryIntervalSeconds: 300, CheckInIntervalSeconds: 60,
-		Targets: []config.Target{{ID: 1, IP: "192.168.1.10", MAC: "aa:bb:cc:dd:ee:ff", IntervalSeconds: 60}, {ID: 2, IP: "192.168.1.20", IntervalSeconds: 60}}},
+		Targets: []config.Target{{ID: firstID, IP: "192.168.1.10", MAC: "aa:bb:cc:dd:ee:ff", IntervalSeconds: 60}, {ID: secondID, IP: "192.168.1.20", IntervalSeconds: 60}}},
 		probeError: discover.ErrNoProbe, neighbours: map[string]string{"192.168.1.10": "aa:bb:cc:dd:ee:ff"}}
 	for _, report := range h.run(t, 30*time.Second) {
 		if len(report.Observations) > 0 {
@@ -490,7 +496,7 @@ func TestTheNeighbourTableIsReadOncePerRound(t *testing.T) {
 	for id := 1; id <= 10; id++ {
 		address := fmt.Sprintf("192.168.1.%d", 10+id)
 		targets = append(targets, config.Target{
-			ID:              int64(id),
+			ID:              fmt.Sprintf("0194da2d-4400-7626-947b-%012x", id),
 			IP:              address,
 			MAC:             fmt.Sprintf("aa:bb:cc:dd:ee:%02x", id),
 			IntervalSeconds: 60,
@@ -526,7 +532,7 @@ func TestAnAnswerFromTheWrongDeviceIsNotAnAnswer(t *testing.T) {
 			DiscoveryMinIntervalSeconds: 60,
 			CheckInIntervalSeconds:      60,
 			Targets: []config.Target{
-				{ID: 1, IP: "192.168.1.10", MAC: "aa:bb:cc:dd:ee:ff", IntervalSeconds: 60},
+				{ID: firstID, IP: "192.168.1.10", MAC: "aa:bb:cc:dd:ee:ff", IntervalSeconds: 60},
 			},
 		},
 		// Something answers at the monitored address, but the lease has moved on.
@@ -534,7 +540,7 @@ func TestAnAnswerFromTheWrongDeviceIsNotAnAnswer(t *testing.T) {
 		neighbours: map[string]string{"192.168.1.10": "98:88:77:66:55:44"},
 	}
 
-	got := observationsFor(h.run(t, 30*time.Second), 1)
+	got := observationsFor(h.run(t, 30*time.Second), firstID)
 
 	if len(got) != 1 {
 		t.Fatalf("expected one observation, got %d", len(got))
@@ -553,14 +559,14 @@ func TestAnAnswerIsTrustedWhenNobodyCanSayWhoHoldsTheAddress(t *testing.T) {
 			DiscoveryIntervalSeconds: 300,
 			CheckInIntervalSeconds:   60,
 			Targets: []config.Target{
-				{ID: 1, IP: "192.168.1.10", MAC: "aa:bb:cc:dd:ee:ff", IntervalSeconds: 60},
+				{ID: firstID, IP: "192.168.1.10", MAC: "aa:bb:cc:dd:ee:ff", IntervalSeconds: 60},
 			},
 		},
 		answers:    map[string]bool{"192.168.1.10": true},
 		neighbours: map[string]string{},
 	}
 
-	got := observationsFor(h.run(t, 30*time.Second), 1)
+	got := observationsFor(h.run(t, 30*time.Second), firstID)
 
 	if len(got) != 1 || !got[0].Online {
 		t.Fatalf("a device that answered was not reported up: %+v", got)
@@ -574,14 +580,14 @@ func TestADeviceThatAnswersNowhereIsReportedOffline(t *testing.T) {
 			DiscoveryIntervalSeconds: 300,
 			CheckInIntervalSeconds:   60,
 			Targets: []config.Target{
-				{ID: 1, IP: "192.168.1.10", MAC: "aa:bb:cc:dd:ee:ff", IntervalSeconds: 60},
+				{ID: firstID, IP: "192.168.1.10", MAC: "aa:bb:cc:dd:ee:ff", IntervalSeconds: 60},
 			},
 		},
 		answers:    map[string]bool{},
 		neighbours: map[string]string{},
 	}
 
-	got := observationsFor(h.run(t, 30*time.Second), 1)
+	got := observationsFor(h.run(t, 30*time.Second), firstID)
 
 	if len(got) != 1 {
 		t.Fatalf("expected one observation, got %d", len(got))
@@ -604,7 +610,7 @@ func TestTheAgentChecksInEvenWithNothingToReport(t *testing.T) {
 		runtime: config.Runtime{
 			DiscoveryIntervalSeconds: 3600,
 			CheckInIntervalSeconds:   60,
-			Targets:                  []config.Target{{ID: 1, IP: "192.168.1.10", IntervalSeconds: 3600}},
+			Targets:                  []config.Target{{ID: firstID, IP: "192.168.1.10", IntervalSeconds: 3600}},
 		},
 		answers: map[string]bool{"192.168.1.10": true},
 	}
@@ -616,7 +622,7 @@ func TestTheAgentChecksInEvenWithNothingToReport(t *testing.T) {
 	}
 
 	// Only the first round had work to do; the rest are pure check-ins.
-	if got := len(observationsFor(reports, 1)); got != 1 {
+	if got := len(observationsFor(reports, firstID)); got != 1 {
 		t.Errorf("an hourly target should have been probed once, got %d", got)
 	}
 
@@ -630,19 +636,19 @@ func TestTheAgentChecksInEvenWithNothingToReport(t *testing.T) {
 func TestTheTargetListFollowsTheServer(t *testing.T) {
 	schedule := New(&config.Runtime{
 		DiscoveryIntervalSeconds: 300,
-		Targets:                  []config.Target{{ID: 1, IP: "192.168.1.10", IntervalSeconds: 60}},
+		Targets:                  []config.Target{{ID: firstID, IP: "192.168.1.10", IntervalSeconds: 60}},
 	}, origin, 0)
 
-	schedule.CompletedTarget(config.Target{ID: 1, IntervalSeconds: 60}, origin)
+	schedule.CompletedTarget(config.Target{ID: firstID, IntervalSeconds: 60}, origin)
 
 	schedule.Apply(&config.Runtime{
 		DiscoveryIntervalSeconds: 300,
-		Targets:                  []config.Target{{ID: 2, IP: "192.168.1.20", IntervalSeconds: 60}},
+		Targets:                  []config.Target{{ID: secondID, IP: "192.168.1.20", IntervalSeconds: 60}},
 	}, origin)
 
 	_, due := schedule.Due(origin)
 
-	if len(due) != 1 || due[0].ID != 2 {
+	if len(due) != 1 || due[0].ID != secondID {
 		t.Fatalf("a freshly added target should be due at once, got %+v", due)
 	}
 }
@@ -655,7 +661,7 @@ func TestTargetsOnTheSameIntervalShareTheirRounds(t *testing.T) {
 	one := &config.Runtime{
 		DiscoveryIntervalSeconds: 3600,
 		CheckInIntervalSeconds:   3600,
-		Targets:                  []config.Target{{ID: 1, IP: "10.0.0.1", IntervalSeconds: 60}},
+		Targets:                  []config.Target{{ID: firstID, IP: "10.0.0.1", IntervalSeconds: 60}},
 	}
 
 	schedule := New(one, origin, 0)
@@ -668,8 +674,8 @@ func TestTargetsOnTheSameIntervalShareTheirRounds(t *testing.T) {
 		DiscoveryIntervalSeconds: 3600,
 		CheckInIntervalSeconds:   3600,
 		Targets: []config.Target{
-			{ID: 1, IP: "10.0.0.1", IntervalSeconds: 60},
-			{ID: 2, IP: "10.0.0.2", IntervalSeconds: 60},
+			{ID: firstID, IP: "10.0.0.1", IntervalSeconds: 60},
+			{ID: secondID, IP: "10.0.0.2", IntervalSeconds: 60},
 		},
 	}
 
@@ -708,7 +714,7 @@ func TestABackwardClockStepDoesNotSilenceTheAgent(t *testing.T) {
 	runtime := &config.Runtime{
 		DiscoveryIntervalSeconds: 300,
 		CheckInIntervalSeconds:   60,
-		Targets:                  []config.Target{{ID: 1, IP: "10.0.0.1", IntervalSeconds: 60}},
+		Targets:                  []config.Target{{ID: firstID, IP: "10.0.0.1", IntervalSeconds: 60}},
 	}
 
 	schedule := New(runtime, origin, 0)
@@ -747,26 +753,26 @@ func TestShorteningAnIntervalTakesEffectAtOnce(t *testing.T) {
 	hourly := &config.Runtime{
 		DiscoveryIntervalSeconds: 300,
 		CheckInIntervalSeconds:   60,
-		Targets:                  []config.Target{{ID: 1, IP: "10.0.0.1", IntervalSeconds: 3600}},
+		Targets:                  []config.Target{{ID: firstID, IP: "10.0.0.1", IntervalSeconds: 3600}},
 	}
 
 	schedule := New(hourly, origin, 0)
 	schedule.CompletedTarget(hourly.Targets[0], origin)
 
-	if due := schedule.TargetDueAt(1).Sub(origin); due < 30*time.Minute {
+	if due := schedule.TargetDueAt(firstID).Sub(origin); due < 30*time.Minute {
 		t.Fatalf("an hourly target should be an hour away, not %s", due)
 	}
 
 	quick := &config.Runtime{
 		DiscoveryIntervalSeconds: 300,
 		CheckInIntervalSeconds:   60,
-		Targets:                  []config.Target{{ID: 1, IP: "10.0.0.1", IntervalSeconds: 15}},
+		Targets:                  []config.Target{{ID: firstID, IP: "10.0.0.1", IntervalSeconds: 15}},
 	}
 
 	schedule.Apply(quick, origin)
 	schedule.Reconcile(origin)
 
-	if due := schedule.TargetDueAt(1).Sub(origin); due > 15*time.Second {
+	if due := schedule.TargetDueAt(firstID).Sub(origin); due > 15*time.Second {
 		t.Fatalf("the shortened interval did not take hold: next probe in %s", due)
 	}
 }
@@ -776,13 +782,13 @@ func TestShorteningAnIntervalTakesEffectAtOnce(t *testing.T) {
 func TestFallingBehindSkipsSlotsInsteadOfCatchingUp(t *testing.T) {
 	schedule := New(&config.Runtime{
 		DiscoveryIntervalSeconds: 300,
-		Targets:                  []config.Target{{ID: 1, IP: "192.168.1.10", IntervalSeconds: 15}},
+		Targets:                  []config.Target{{ID: firstID, IP: "192.168.1.10", IntervalSeconds: 15}},
 	}, origin, 0)
 
 	// The round was due at the origin but only finished a minute later.
 	late := origin.Add(time.Minute)
 
-	skipped := schedule.CompletedTarget(config.Target{ID: 1, IntervalSeconds: 15}, late)
+	skipped := schedule.CompletedTarget(config.Target{ID: firstID, IntervalSeconds: 15}, late)
 
 	if skipped != 4 {
 		t.Errorf("expected 4 skipped slots, got %d", skipped)
@@ -798,7 +804,7 @@ func TestProbeFailureDoesNotReportDeviceOffline(t *testing.T) {
 		runtime: config.Runtime{
 			DiscoveryIntervalSeconds: 300,
 			CheckInIntervalSeconds:   60,
-			Targets:                  []config.Target{{ID: 1, IP: "192.168.1.10", IntervalSeconds: 15}},
+			Targets:                  []config.Target{{ID: firstID, IP: "192.168.1.10", IntervalSeconds: 15}},
 		},
 		probeError: fmt.Errorf("ICMP probe could not be sent"),
 	}
@@ -824,9 +830,9 @@ func TestPartialProbeFailureKeepsOnlyConfirmedAnswers(t *testing.T) {
 		},
 	}
 	observations, unresolved := runner.probeTargets([]config.Target{
-		{ID: 1, IP: "192.168.1.10"}, {ID: 2, IP: "192.168.1.20"},
+		{ID: firstID, IP: "192.168.1.10"}, {ID: secondID, IP: "192.168.1.20"},
 	})
-	if len(observations) != 1 || !observations[1].Online || len(unresolved) != 0 {
+	if len(observations) != 1 || !observations[firstID].Online || len(unresolved) != 0 {
 		t.Fatalf("partial send failure became negative evidence: %+v, %+v", observations, unresolved)
 	}
 }
@@ -849,7 +855,7 @@ func TestFailedProbeAtMovedAddressDoesNotInventAnOutage(t *testing.T) {
 		},
 	}
 	observations, unresolved := runner.probeTargets([]config.Target{
-		{ID: 1, IP: "192.168.1.10", MAC: "aa:bb:cc:dd:ee:ff"},
+		{ID: firstID, IP: "192.168.1.10", MAC: "aa:bb:cc:dd:ee:ff"},
 	})
 	if calls != 2 || len(observations) != 0 || len(unresolved) != 0 {
 		t.Fatalf("failed candidate probe became an outage: %+v, %+v", observations, unresolved)
@@ -921,7 +927,7 @@ func TestATerminalRefusalGoesStraightToTheSlowestRetry(t *testing.T) {
 func TestOnlyRoundsThatCarriedNewsAreLogged(t *testing.T) {
 	runner := &Runner{}
 
-	up := []report.Observation{{ID: 1, Online: true}}
+	up := []report.Observation{{ID: firstID, Online: true}}
 
 	if !runner.noteAnswers(up) {
 		t.Fatal("the first answer for a target is always news")
@@ -931,7 +937,7 @@ func TestOnlyRoundsThatCarriedNewsAreLogged(t *testing.T) {
 		t.Fatal("a device that answered exactly as it did before is not news")
 	}
 
-	down := []report.Observation{{ID: 1, Online: false}}
+	down := []report.Observation{{ID: firstID, Online: false}}
 
 	if !runner.noteAnswers(down) {
 		t.Fatal("a device going offline is news")
@@ -948,7 +954,7 @@ func TestOnlyRoundsThatCarriedNewsAreLogged(t *testing.T) {
 	}
 
 	// A target nobody has seen before is news even when it answers.
-	if !runner.noteAnswers([]report.Observation{{ID: 1, Online: true}, {ID: 2, Online: true}}) {
+	if !runner.noteAnswers([]report.Observation{{ID: firstID, Online: true}, {ID: secondID, Online: true}}) {
 		t.Fatal("a target's first round is news")
 	}
 }
@@ -987,25 +993,25 @@ func TestAStaleOffLanTargetDoesNotSilenceTheRest(t *testing.T) {
 	}
 
 	observations, unresolved := runner.probeTargets([]config.Target{
-		{ID: 1, IP: "192.168.1.10"}, // reachable, answering
-		{ID: 2, IP: "192.168.1.20"}, // reachable, silent
-		{ID: 3, IP: "10.9.9.9"},     // the stale one, on a network we have left
+		{ID: firstID, IP: "192.168.1.10"},  // reachable, answering
+		{ID: secondID, IP: "192.168.1.20"}, // reachable, silent
+		{ID: thirdID, IP: "10.9.9.9"},      // the stale one, on a network we have left
 	})
 
 	if len(observations) != 3 {
 		t.Fatalf("expected a verdict for every target, got %d: %+v", len(observations), observations)
 	}
 
-	if !observations[1].Online {
+	if !observations[firstID].Online {
 		t.Fatal("the device that answered was not reported online")
 	}
 
 	// The whole point: a silent device is still reported silent.
-	if observations[2].Online {
+	if observations[secondID].Online {
 		t.Fatal("a silent device was reported online")
 	}
 
-	if observations[3].Online {
+	if observations[thirdID].Online {
 		t.Fatal("a target on an unattached network was reported online")
 	}
 
@@ -1034,10 +1040,10 @@ func TestARealSendFailureStillReportsPositivesOnly(t *testing.T) {
 	}
 
 	observations, unresolved := runner.probeTargets([]config.Target{
-		{ID: 1, IP: "192.168.1.10"}, {ID: 2, IP: "192.168.1.20"},
+		{ID: firstID, IP: "192.168.1.10"}, {ID: secondID, IP: "192.168.1.20"},
 	})
 
-	if len(observations) != 1 || !observations[1].Online || len(unresolved) != 0 {
+	if len(observations) != 1 || !observations[firstID].Online || len(unresolved) != 0 {
 		t.Fatalf("a send failure was read as absence: %+v", observations)
 	}
 }
@@ -1048,19 +1054,19 @@ func TestARealSendFailureStillReportsPositivesOnly(t *testing.T) {
 func TestRememberedAnswersAreDroppedWithTheirTarget(t *testing.T) {
 	runner := &Runner{}
 
-	runner.noteAnswers([]report.Observation{{ID: 1, Online: true}, {ID: 2, Online: true}})
+	runner.noteAnswers([]report.Observation{{ID: firstID, Online: true}, {ID: secondID, Online: true}})
 
 	if len(runner.reported) != 2 {
 		t.Fatalf("expected two remembered targets, got %d", len(runner.reported))
 	}
 
-	runner.forget([]config.Target{{ID: 2}})
+	runner.forget([]config.Target{{ID: secondID}})
 
-	if _, kept := runner.reported[1]; kept {
+	if _, kept := runner.reported[firstID]; kept {
 		t.Fatal("a target the server stopped sending is still remembered")
 	}
 
-	if _, kept := runner.reported[2]; !kept {
+	if _, kept := runner.reported[secondID]; !kept {
 		t.Fatal("a live target was forgotten")
 	}
 }
@@ -1086,7 +1092,7 @@ func TestTheOffLanConditionIsReportedOnChangeOnly(t *testing.T) {
 		},
 	}
 
-	targets := []config.Target{{ID: 1, IP: "192.168.1.10"}}
+	targets := []config.Target{{ID: firstID, IP: "192.168.1.10"}}
 
 	for range 5 {
 		runner.probeTargets(targets)
@@ -1118,7 +1124,7 @@ func TestADiscoveryRoundStillRecordsWhatTheDevicesAnswered(t *testing.T) {
 			DiscoveryMinIntervalSeconds: 30,
 			CheckInIntervalSeconds:      15,
 			Subnets:                     []string{"192.168.1.0/24"},
-			Targets:                     []config.Target{{ID: 1, IP: "192.168.1.10", IntervalSeconds: 15}},
+			Targets:                     []config.Target{{ID: firstID, IP: "192.168.1.10", IntervalSeconds: 15}},
 		},
 		answers: map[string]bool{"192.168.1.10": true},
 	}
@@ -1165,7 +1171,7 @@ func TestShuttingDownIsNotReportedAsAFailure(t *testing.T) {
 		},
 	}
 
-	runner.probeTargetsContext(ctx, []config.Target{{ID: 1, IP: "192.168.1.10"}})
+	runner.probeTargetsContext(ctx, []config.Target{{ID: firstID, IP: "192.168.1.10"}})
 
 	if written.Len() != 0 {
 		t.Fatalf("a shutdown was reported as a failure: %s", written)
@@ -1175,7 +1181,7 @@ func TestShuttingDownIsNotReportedAsAFailure(t *testing.T) {
 	live := &strings.Builder{}
 	runner.Logger = log.New(live, "", 0)
 
-	runner.probeTargetsContext(context.Background(), []config.Target{{ID: 1, IP: "192.168.1.10"}})
+	runner.probeTargetsContext(context.Background(), []config.Target{{ID: firstID, IP: "192.168.1.10"}})
 
 	if !strings.Contains(live.String(), "probe failed") {
 		t.Fatalf("a genuine probe failure was swallowed: %s", live)

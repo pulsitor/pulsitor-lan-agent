@@ -8,9 +8,11 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 
 	"github.com/pulsitor/pulsitor-lan-agent/internal/discover"
+	"github.com/pulsitor/pulsitor-lan-agent/internal/measurement"
 	"github.com/pulsitor/pulsitor-lan-agent/internal/service"
 )
 
@@ -21,13 +23,16 @@ type Identity struct {
 	Secret string `json:"agent_secret"`
 }
 
+// The server sends the same lowercase device UUID in every schedule.
+var targetUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
 // Target is one device the server wants probed, and how often.
 //
 // The interval belongs to the monitoring the owner configured, so two devices on the
 // same network can be watched every fifteen seconds and once an hour respectively
 // without either of them dragging the other along.
 type Target struct {
-	ID              int64  `json:"id"`
+	ID              string `json:"id"`
 	IP              string `json:"ip"`
 	MAC             string `json:"mac,omitempty"`
 	IntervalSeconds int    `json:"interval_seconds"`
@@ -53,8 +58,9 @@ type Runtime struct {
 	// to hear that anything about its schedule had changed.
 	CheckInIntervalSeconds int `json:"check_in_interval_seconds"`
 
-	Subnets []string `json:"subnets"`
-	Targets []Target `json:"targets"`
+	Subnets []string           `json:"subnets"`
+	Targets []Target           `json:"targets"`
+	Checks  []measurement.Task `json:"checks,omitempty"`
 }
 
 // Equal reports whether two configurations say the same thing.
@@ -97,7 +103,9 @@ func (r *Runtime) Equal(other *Runtime) bool {
 type State struct {
 	Server   string    `json:"server,omitempty"`
 	Identity *Identity `json:"identity"`
-	Runtime  *Runtime  `json:"runtime,omitempty"`
+	// A separate cache key lets older state files keep their identity while the
+	// agent fetches a fresh schedule to replace targets with numeric IDs.
+	Runtime *Runtime `json:"runtime_uuid,omitempty"`
 }
 
 // Load reads the stored state. A missing file is not an error — it means the agent has
@@ -138,7 +146,13 @@ func Save(path string, state *State) error {
 		return err
 	}
 
-	raw, err := json.MarshalIndent(state, "", "  ")
+	snapshot := *state
+	if state.Runtime != nil {
+		runtime := *state.Runtime
+		runtime.Checks = nil
+		snapshot.Runtime = &runtime
+	}
+	raw, err := json.MarshalIndent(&snapshot, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -222,6 +236,19 @@ func advice(err error) string {
 
 // Validate before persisting or applying untrusted server configuration.
 func (r *Runtime) Validate() error {
+	if len(r.Checks) > 4 {
+		return fmt.Errorf("too many measurement tasks")
+	}
+	seen := map[string]bool{}
+	for _, task := range r.Checks {
+		if err := task.Validate(); err != nil {
+			return err
+		}
+		if seen[task.RunID] {
+			return fmt.Errorf("duplicate measurement task")
+		}
+		seen[task.RunID] = true
+	}
 	for _, seconds := range []int{r.DiscoveryIntervalSeconds, r.DiscoveryMinIntervalSeconds, r.CheckInIntervalSeconds} {
 		if seconds < 0 || seconds > 86400 {
 			return fmt.Errorf("configuration interval is outside 0..86400 seconds")
@@ -244,14 +271,14 @@ func (r *Runtime) Validate() error {
 		}
 		subnets[cidr] = true
 	}
-	ids := map[int64]bool{}
+	ids := map[string]bool{}
 	for _, target := range r.Targets {
 		ip := net.ParseIP(target.IP)
-		if target.ID <= 0 || ids[target.ID] || ip.To4() == nil || !discover.IsPrivate(ip) || target.IntervalSeconds < 1 || target.IntervalSeconds > 86400 {
-			return fmt.Errorf("invalid monitoring target %d", target.ID)
+		if !targetUUID.MatchString(target.ID) || ids[target.ID] || ip.To4() == nil || !discover.IsPrivate(ip) || target.IntervalSeconds < 1 || target.IntervalSeconds > 86400 {
+			return fmt.Errorf("invalid monitoring target %q", target.ID)
 		}
 		if target.MAC != "" && discover.NormaliseMAC(target.MAC) == "" {
-			return fmt.Errorf("invalid MAC for target %d", target.ID)
+			return fmt.Errorf("invalid MAC for target %q", target.ID)
 		}
 		ids[target.ID] = true
 	}
